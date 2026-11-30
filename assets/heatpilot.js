@@ -148,6 +148,104 @@
     return Math.round((1400 + (x - 40) * 5) / 10) * 10;
   }
 
+  // Raumarten für die raumweise Rechnung: Norm-Innentemperatur und Mindestluftwechsel,
+  // angelehnt an DIN EN 12831 Beiblatt 1. Beides lässt sich je Raum überschreiben.
+  var ROOMKIND = {
+    wohn:     { label: 'Wohnen, Schlafen, Arbeiten', t: 20, n: 0.5 },
+    kueche:   { label: 'Küche',                       t: 20, n: 1.0 },
+    bad:      { label: 'Bad, Dusche',                 t: 24, n: 1.5 },
+    wc:       { label: 'WC',                          t: 20, n: 1.5 },
+    flur:     { label: 'Flur, Diele, Treppe',         t: 15, n: 0.5 },
+    geschoss: { label: 'Ganzes Geschoss',             t: 20, n: 0.5 }
+  };
+
+  function num0(v) { return has(v) && v > 0 ? v : 0; }
+
+  // Heizlast je Raum: Transmission nach außen, zu Dach/Boden (mit Faktor f), zu Nachbarn
+  // und unbeheizten Räumen, Wärmebrücken, Lüftung mit dem Mindestluftwechsel des Raums.
+  // Die Gebäudeheizlast nimmt dieselbe Transmission, aber den Gebäude-Luftwechsel,
+  // weil nie in allen Räumen gleichzeitig der Mindestluftwechsel anfällt.
+  function calcRooms(list, k) {
+    var out = [], sum = { wall: 0, win: 0, door: 0, roof: 0, floor: 0, wb: 0, party: 0, unh: 0, vent: 0 };
+    var area = 0, volume = 0, roomSum = 0;
+    list.forEach(function (r, i) {
+      var kind = ROOMKIND[r.kind] || ROOMKIND.wohn;
+      var t = has(r.t) ? r.t : kind.t;
+      var dT = Math.max(t - k.te, 0);
+      var A = num0(r.A), h = has(r.h) && r.h > 0 ? r.h : k.hl, V = A * h;
+      var win = num0(r.Awin), door = num0(r.Adoor);
+      var wall = Math.max(num0(r.Awall) - win - door, 0);
+      var roof = num0(r.Aroof), floor = num0(r.Afloor), party = num0(r.Aparty), unh = num0(r.Aunh);
+      var p = {
+        wall: wall * k.U.wall * dT,
+        win: win * k.U.win * dT,
+        door: door * k.U.door * dT,
+        roof: roof * k.U.roof * k.topF * dT,
+        floor: floor * k.U.floor * k.baseF * dT,
+        wb: (wall + win + door + roof * k.topF + floor * k.baseF) * k.dUwb * dT,
+        party: party * k.U.party * Math.max(t - k.tn, 0),
+        unh: unh * k.U.party * 0.5 * dT
+      };
+      var trans = 0;
+      Object.keys(p).forEach(function (key) { trans += p[key]; sum[key] += p[key]; });
+      // Mindestluftwechsel des Raums, aber nie weniger als die Undichtheit des Gebäudes
+      var nRoom = has(r.n) ? r.n : Math.max(kind.n, k.nAir);
+      var ventRoom = C.cAir * nRoom * V * dT;
+      sum.vent += C.cAir * k.nAir * V * dT;
+      var W = trans + ventRoom;
+      roomSum += W; area += A; volume += V;
+      out.push({ i: i, name: r.name || ('Raum ' + (i + 1)), kind: r.kind, t: t, A: A, V: V, n: nRoom, W: W, spec: A > 0 ? W / A : 0, parts: p, vent: ventRoom });
+    });
+    var parts = [
+      { key: 'wall', label: 'Außenwand', W: sum.wall },
+      { key: 'win', label: 'Fenster', W: sum.win },
+      { key: 'door', label: 'Haustür', W: sum.door },
+      { key: 'roof', label: k.topLabel || 'Dach', W: sum.roof },
+      { key: 'floor', label: k.baseLabel || 'Boden', W: sum.floor },
+      { key: 'wb', label: 'Wärmebrücken', W: sum.wb },
+      { key: 'party', label: 'Wand zum Nachbarn', W: sum.party + sum.unh },
+      { key: 'vent', label: 'Lüftung', W: sum.vent }
+    ].filter(function (q) { return q.W > 0; });
+    var total = 0;
+    parts.forEach(function (q) { total += q.W; });
+    return {
+      list: out, area: area, volume: volume, roomSum: roomSum,
+      hull: { W: total, kW: total / 1000, spec: area > 0 ? total / area : 0, parts: parts, fromRooms: true }
+    };
+  }
+
+  // Raumliste aus der Schnellschätzung: ein Eintrag je Geschoss. Flächen werden nach
+  // Wohnflächenanteil aufgeteilt, Dach dem obersten, Boden und Tür dem untersten Geschoss
+  // zugeordnet. Ergibt in Summe exakt dieselbe Gebäudehülle wie die Schnellschätzung.
+  function roomsFromQuick(r) {
+    var g = r.geo, list = [];
+    var names = ['Erdgeschoss', 'Obergeschoss', '2. Obergeschoss'];
+    var shares = [];
+    for (var i = 0; i < g.floors; i++) shares.push(1);
+    if (g.dg) shares.push(C.dgShare);
+    var tot = shares.reduce(function (a, b) { return a + b; }, 0);
+    var door = g.A_door || 0;
+    shares.forEach(function (sh, i) {
+      var f = sh / tot, last = i === shares.length - 1;
+      var isDG = g.dg && last;
+      list.push({
+        name: r.isFlat ? 'Wohnung' : (isDG ? 'Dachgeschoss' : names[i] || ((i) + '. Obergeschoss')),
+        kind: 'geschoss', t: null, A: round1(r.area * f), h: null,
+        Awall: round1((g.A_wall + g.A_win + door) * f + (i === 0 ? 0 : 0)), Awin: round1(g.A_win * f),
+        Adoor: i === 0 ? round1(door) : 0,
+        Aroof: last && g.hasOwnTop ? round1(g.A_roof) : 0,
+        Afloor: i === 0 && g.hasOwnBase ? round1(g.A_floor) : 0,
+        Aparty: round1(g.A_party * f), Aunh: 0
+      });
+    });
+    // Tür sitzt komplett im EG: Außenwandanteil dort entsprechend erhöhen, oben senken
+    if (list.length > 1 && door > 0) {
+      list.forEach(function (x, i) { x.Awall = round1(g.A_wall * shares[i] / tot + x.Awin + x.Adoor); });
+    }
+    return list;
+  }
+  function round1(v) { return Math.round(v * 10) / 10; }
+
   /* ---------- Rechenkern ---------- */
 
   function has(v) { return v !== null && v !== undefined && !isNaN(v); }
@@ -292,6 +390,19 @@
     parts.forEach(function (p) { total += p.W; });
     var hull = { W: total, kW: total / 1000, spec: area > 0 ? total / area : 0, parts: parts };
 
+    /* Dritte Ebene: Raumliste ersetzt die geschätzte Gebäudehülle */
+    var rooms = null;
+    if (s.mode === 'rooms' && Array.isArray(s.rooms) && s.rooms.length) {
+      rooms = calcRooms(s.rooms, {
+        te: te, hl: hl, tn: pick(s.tn, auto.tn), nAir: nAir, dUwb: dUwb,
+        U: { wall: U_wall, win: U_win, door: U_door, roof: U_roof, floor: U_floor, party: U_party },
+        topF: topKind === 'nb' ? 1 : topF, baseF: hasOwnBase ? baseF : C.fCellar,
+        topLabel: topLabel, baseLabel: baseLabel
+      });
+      if (rooms.area > 0) { area = rooms.area; volume = rooms.volume; }
+      hull = rooms.hull;
+    }
+
     /* Gegenprobe über den Jahresverbrauch */
     var cons = null;
     var fuel = FUEL[s.fuel];
@@ -354,16 +465,17 @@
     };
 
     return {
-      ti: ti, te: te, dT: dT, area: area, volume: volume, region: plz ? plz[1] : null,
-      geo: { w: w, d: d, ag: ag, hWall: hWall, floors: floors, dg: dg, top: topKind, topLabel: topLabel, baseLabel: baseLabel,
+      ti: ti, te: te, dT: dT, area: area, volume: volume, region: plz ? plz[1] : null, hl: hl,
+      isFlat: isFlat,
+      geo: { w: w, d: d, ag: ag, hWall: hWall, floors: floors, dg: dg, top: topKind, topLabel: topLabel, baseLabel: baseLabel, A_door: A_door,
              A_wall: A_wall, A_win: A_win, A_roof: A_roof, A_floor: A_floor, A_party: A_party, hasOwnTop: hasOwnTop, hasOwnBase: hasOwnBase },
-      expo: s.expo || 'normal',
+      expo: s.expo || 'normal', rooms: rooms,
       u: { wall: U_wall, roof: U_roof, floor: U_floor, win: U_win, door: U_door, party: U_party, dUwb: dUwb, nAir: nAir, tn: tn },
       hull: hull, cons: cons, basis: basis, basisKind: basisKind, wp: wp, persons: persons, auto: auto
     };
   }
 
-  var Heat = { calc: calc, YEARS: YEARS, WIN: WIN, WALLMAT: WALLMAT, FUEL: FUEL, GEN: GEN, PLZ: PLZ, C: C, EXPO: EXPO, WWSYS: WWSYS, hoursFor: hoursFor };
+  var Heat = { calc: calc, YEARS: YEARS, WIN: WIN, WALLMAT: WALLMAT, FUEL: FUEL, GEN: GEN, PLZ: PLZ, C: C, EXPO: EXPO, WWSYS: WWSYS, hoursFor: hoursFor, ROOMKIND: ROOMKIND, roomsFromQuick: roomsFromQuick };
   if (typeof module !== 'undefined' && module.exports) { module.exports = Heat; return; }
   root.Heat = Heat;
 
@@ -442,7 +554,9 @@
     s.block = parseFloat(s.block);
     s.biv = s.biv === '' ? null : parseFloat(s.biv);
     if (s.eta !== null) s.eta = s.fuel === 'wp' ? s.eta : s.eta / 100;
-    if (s.mode !== 'detail' || forceQuick) DETAIL_ONLY.forEach(function (k) { s[k] = typeof s[k] === 'boolean' ? false : (typeof s[k] === 'string' ? '' : null); });
+    if ((s.mode !== 'detail' && s.mode !== 'rooms') || forceQuick) DETAIL_ONLY.forEach(function (k) { s[k] = typeof s[k] === 'boolean' ? false : (typeof s[k] === 'string' ? '' : null); });
+    s.rooms = roomsState.map(function (x) { return Object.assign({}, x); });
+    if (forceQuick) s.mode = 'quick';
     return s;
   }
 
@@ -451,6 +565,7 @@
     NUM.concat(SEL).forEach(function (k) { raw[k] = $(k).value; });
     CHK.forEach(function (k) { raw[k] = $(k).checked; });
     RAD.forEach(function (k) { raw[k] = radio(k); });
+    raw.rooms = roomsState;
     try { root.localStorage.setItem(STORE, JSON.stringify(raw)); } catch (e) { /* ohne Speicher weiterarbeiten */ }
   }
   function restore() {
@@ -461,13 +576,20 @@
     SEL.forEach(function (k) { if ($(k).selectedIndex < 0) $(k).selectedIndex = 0; });
     CHK.forEach(function (k) { if (typeof raw[k] === 'boolean') $(k).checked = raw[k]; });
     RAD.forEach(function (k) { if (raw[k]) setRadio(k, raw[k]); });
+    roomsState = Array.isArray(raw.rooms) ? raw.rooms.filter(function (x) { return x && typeof x === 'object'; }) : [];
     return true;
   }
 
   function show(el, on) { if (el) el.hidden = !on; }
 
   function syncForm(s, r) {
-    var detail = s.mode === 'detail';
+    var detail = s.mode !== 'quick';
+    var roomsMode = s.mode === 'rooms';
+    doc.querySelectorAll('[data-rooms]').forEach(function (el) { show(el, roomsMode); });
+    $('form').classList.toggle('rooms-mode', roomsMode);
+    show($('area-hint'), roomsMode && !!r.rooms);
+    if (r.rooms) $('area-hint').textContent = 'Im Raummodus gilt die Summe der Räume: ' + fmt(r.rooms.area, 1) + ' m².';
+    doc.querySelectorAll('input[data-f="h"]').forEach(function (el) { el.placeholder = fmt(r.hl, 2); });
     var flat = s.type === 'whg';
     doc.querySelectorAll('[data-detail]').forEach(function (el) { show(el, detail); });
     doc.querySelectorAll('[data-house]').forEach(function (el) { show(el, !flat); });
@@ -697,17 +819,19 @@
     var box = $('own-values');
     var diffEl = $('r-diff');
     diffEl.hidden = true;
-    if (!own.length) { box.hidden = true; return; }
-    box.hidden = false;
-    if (s.mode === 'detail') {
+    if (s.mode !== 'quick') {
       var q = calc(read(true));
       var d = q.hull.kW > 0 ? (r.hull.kW - q.hull.kW) / q.hull.kW : 0;
-      $('own-text').textContent = 'Eigene Werte: ' + own.map(function (o) { return o.txt; }).join(', ') + '.';
       if (Math.abs(d) >= 0.01) {
         diffEl.hidden = false;
-        diffEl.textContent = 'Gebäudehülle mit eigenen Werten ' + fmt(r.hull.kW, 1) + ' kW, Schnellschätzung ' + fmt(q.hull.kW, 1) +
+        diffEl.textContent = (s.mode === 'rooms' ? 'Raumweise berechnet ' : 'Gebäudehülle mit eigenen Werten ') + fmt(r.hull.kW, 1) + ' kW, Schnellschätzung ' + fmt(q.hull.kW, 1) +
           ' kW (' + (d > 0 ? '+' : '−') + fmt(Math.abs(d) * 100, 0) + ' %).';
       }
+    }
+    if (!own.length) { box.hidden = true; return; }
+    box.hidden = false;
+    if (s.mode !== 'quick') {
+      $('own-text').textContent = 'Eigene Werte: ' + own.map(function (o) { return o.txt; }).join(', ') + '.';
     } else {
       $('own-text').textContent = own.length + (own.length === 1 ? ' eigener Detailwert ist' : ' eigene Detailwerte sind') +
         ' gespeichert. Sie gelten nur im Detailmodus, die Schnellschätzung rechnet ohne sie.';
@@ -740,9 +864,59 @@
       }).join('') + '</tbody></table>';
   }
 
+  /* ---------- Dritte Ebene: Räume ---------- */
+
+  var roomsState = [];
+  var ROOM_FIELDS = [
+    ['t', 'Raumtemperatur', '°C'], ['A', 'Fläche', 'm²'], ['h', 'Raumhöhe', 'm'],
+    ['Awall', 'Außenwand mit Fenstern', 'm²'], ['Awin', 'Fenster', 'm²'], ['Adoor', 'Außentür', 'm²'],
+    ['Aroof', 'Dach oder oberste Decke', 'm²'], ['Afloor', 'Boden zu Keller, Erdreich', 'm²'],
+    ['Aparty', 'Zum Nachbarn', 'm²'], ['Aunh', 'Zu unbeheiztem Raum', 'm²']
+  ];
+  function numStr(v) { return v === null || v === undefined || v === '' || isNaN(v) ? '' : fmt(v, v % 1 === 0 ? 0 : 1); }
+
+  function renderRoomList() {
+    var html = roomsState.map(function (r, i) {
+      var kind = ROOMKIND[r.kind] ? r.kind : 'wohn';
+      var kinds = Object.keys(ROOMKIND).map(function (k) {
+        return '<option value="' + k + '"' + (kind === k ? ' selected' : '') + '>' + ROOMKIND[k].label + '</option>';
+      }).join('');
+      var fields = ROOM_FIELDS.map(function (f) {
+        var ph = f[0] === 't' ? fmt(ROOMKIND[kind].t, 0) : f[0] === 'h' ? '' : '0';
+        return '<label class="field"><span class="label">' + f[1] + '</span><span class="inp"><input type="text" inputmode="decimal" data-room="' + i +
+          '" data-f="' + f[0] + '" value="' + numStr(r[f[0]]) + '" placeholder="' + ph + '" autocomplete="off"><span class="unit">' + f[2] + '</span></span></label>';
+      }).join('');
+      return '<div class="room"><div class="room-head">' +
+        '<input type="text" class="room-name" data-room="' + i + '" data-f="name" value="' + esc(r.name || '') + '" aria-label="Name des Raums" autocomplete="off">' +
+        '<select data-room="' + i + '" data-f="kind" aria-label="Raumart">' + kinds + '</select>' +
+        '<button type="button" class="linkbtn" data-del="' + i + '">Entfernen</button></div>' +
+        '<div class="grid room-grid">' + fields + '</div><p class="room-res" id="room-res-' + i + '"></p></div>';
+    }).join('');
+    $('rooms').innerHTML = html || '<p class="hint">Noch keine Räume angelegt.</p>';
+  }
+
+  function renderRoomResults(r) {
+    if (!r.rooms) { $('room-table').innerHTML = ''; $('room-note').textContent = ''; return; }
+    r.rooms.list.forEach(function (x) {
+      var el = $('room-res-' + x.i);
+      if (el) el.textContent = 'Heizlast ' + fmt(x.W, 0) + ' W, ' + fmt(x.spec, 0) + ' W/m² bei ' + temp(x.t);
+    });
+    $('room-table').innerHTML = '<table><thead><tr><th>Raum</th><th>°C</th><th>m²</th><th>Watt</th><th>W/m²</th></tr></thead><tbody>' +
+      r.rooms.list.map(function (x) {
+        return '<tr><td>' + esc(x.name) + '</td><td>' + fmt(x.t, 0) + '</td><td>' + fmt(x.A, 1) + '</td><td>' + fmt(x.W, 0) + '</td><td>' + fmt(x.spec, 0) + '</td></tr>';
+      }).join('') + '<tr class="sum"><td>Summe der Räume</td><td></td><td>' + fmt(r.rooms.area, 1) + '</td><td>' + fmt(r.rooms.roomSum, 0) + '</td><td></td></tr></tbody></table>';
+    $('room-note').textContent = 'Die Raumwerte gelten für die Heizkörper im jeweiligen Raum. Die Gebäudeheizlast oben ist kleiner, weil nie in allen Räumen gleichzeitig der volle Mindestluftwechsel anfällt; sie bestimmt die Wärmepumpe.';
+  }
+
+  function generateRooms() {
+    roomsState = roomsFromQuick(calc(read(true)));
+    renderRoomList();
+  }
+
   var lastSummary = '';
 
   function render() {
+    if (radio('mode') === 'rooms' && !roomsState.length) generateRooms();
     var s = read();
     var r = calc(s);
     renderOwn(s, r);
@@ -760,6 +934,7 @@
     $('r-hull').textContent = fmt(r.hull.kW, 1) + ' kW';
     $('r-cons').textContent = r.cons ? fmt(r.cons.kW, 1) + ' kW' : 'nicht angegeben';
     renderParts(r.hull);
+    renderRoomResults(r);
     renderCheck(r);
     var g = r.geo;
     var geo = ['Grundfläche ' + fmt(g.w, 1) + ' × ' + fmt(g.d, 1) + ' m', 'Außenwand ' + fmt(g.A_wall, 0) + ' m²', 'Fenster ' + fmt(g.A_win, 0) + ' m²'];
@@ -776,12 +951,16 @@
     if (wp.wwKw > 0) steps += '<li><span>Warmwasser, ' + fmt(r.persons, 0) + ' Personen</span><span>+ ' + fmt(wp.wwKw, 2) + ' kW</span></li>';
     if (wp.block > 0) steps += '<li><span>Sperrzeit ' + fmt(wp.block, 0) + ' h am Tag</span><span>× ' + fmt(wp.fBlock, 2) + '</span></li>';
     steps += '<li class="sum"><span>Bedarf bei ' + temp(r.te) + '</span><span>' + fmt(wp.pNorm, 1) + ' kW</span></li>';
+    if (r.basisKind === 'hull') {
+      steps += '<li><span>Erfahrungswert ohne Reserve (85 %)</span><span>' + fmt(wp.pNorm * 0.85, 1) + ' kW</span></li>';
+    }
     if (wp.biv !== null) {
       steps += '<li><span>Davon Wärmepumpe (Bivalenzpunkt ' + temp(wp.biv) + ')</span><span>' + fmt(wp.pReq, 1) + ' kW</span></li>' +
         '<li><span>Heizstab an den kältesten Tagen</span><span>' + fmt(wp.rod, 1) + ' kW</span></li>';
     }
     $('wp-steps').innerHTML = steps;
-    $('wp-part').textContent = 'Bei +7 °C braucht das Haus nur noch etwa ' + fmt(wp.line(7), 1) +
+    $('wp-part').textContent = (r.basisKind === 'hull' ? 'Die Norm rechnet ohne Sonne, Abwärme und Personen. In der Praxis liegt die Spitzenlast meist bei 80 bis 85 % davon; der Jahresverbrauch zeigt, wo das eigene Haus liegt. ' : '') +
+      'Bei +7 °C braucht das Haus nur noch etwa ' + fmt(wp.line(7), 1) +
       ' kW. Die kleinste Leistungsstufe der Wärmepumpe sollte nicht weit darüber liegen, sonst taktet sie in der Übergangszeit.';
     renderChart(r);
 
@@ -799,6 +978,11 @@
     if (r.cons) {
       lines.push('Aus Jahresverbrauch: ' + fmt(r.cons.kW, 1) + ' kW (' + fmt(r.cons.low, 1) + ' bis ' + fmt(r.cons.high, 1) + ' kW), Abweichung ' + (r.cons.dev < 0 ? '−' : '+') + fmt(Math.abs(r.cons.dev) * 100, 0) + ' %');
       lines.push('  Warmwasser bisher: ' + Heat.WWSYS[r.cons.wwSys].label + ', Abzug ' + fmt(r.cons.ww, 0) + ' kWh/Jahr, ' + fmt(r.cons.hours, 0) + ' Vollbenutzungsstunden');
+    }
+    if (r.rooms) {
+      lines.push('', 'Räume (raumweise Heizlast):');
+      r.rooms.list.forEach(function (x) { lines.push('  ' + x.name + ': ' + fmt(x.W, 0) + ' W (' + fmt(x.A, 1) + ' m², ' + temp(x.t) + ')'); });
+      lines.push('  Summe der Räume: ' + fmt(r.rooms.roomSum, 0) + ' W');
     }
     lines.push('', 'Verluste:');
     r.hull.parts.forEach(function (p) {
@@ -842,10 +1026,58 @@
     $('form').addEventListener('change', render);
     $('form').addEventListener('submit', function (e) { e.preventDefault(); });
     renderUTable();
+    renderRoomList();
+    // Nur in der verschlüsselten Fassung: gespeichertes Token auf diesem Gerät löschen
+    if (root.HEATPILOT_PROTECTED) {
+      $('lock').hidden = false;
+      $('lock').addEventListener('click', function () {
+        try { root.localStorage.removeItem('heatpilot.token'); } catch (e) { /* nichts zu löschen */ }
+        root.location.replace(root.location.pathname);
+      });
+    }
+    var rooms = $('rooms');
+    function roomInput(e) {
+      var el = e.target, i = el.getAttribute('data-room'), f = el.getAttribute('data-f');
+      if (i === null || !roomsState[i]) return;
+      roomsState[i][f] = (f === 'name' || f === 'kind') ? el.value : parse(el.value);
+      if (f === 'kind' && e.type === 'change') { roomsState[i].t = null; renderRoomList(); }
+    }
+    rooms.addEventListener('input', roomInput);
+    rooms.addEventListener('change', roomInput);
+    rooms.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-del]');
+      if (!b) return;
+      roomsState.splice(parseInt(b.getAttribute('data-del'), 10), 1);
+      renderRoomList();
+      if (!roomsState.length) roomsState.push({ name: 'Raum 1', kind: 'wohn' }), renderRoomList();
+      render();
+    });
+    $('room-add').addEventListener('click', function () {
+      roomsState.push({ name: 'Raum ' + (roomsState.length + 1), kind: 'wohn' });
+      renderRoomList();
+      render();
+      var names = rooms.querySelectorAll('.room-name');
+      if (names.length) names[names.length - 1].focus();
+    });
+    var genArmed = null;
+    $('room-gen').addEventListener('click', function () {
+      var b = $('room-gen');
+      if (!genArmed) {
+        b.textContent = 'Wirklich ersetzen? Nochmal tippen';
+        genArmed = root.setTimeout(function () { genArmed = null; b.textContent = 'Neu aus der Schnellschätzung anlegen'; }, 4000);
+        return;
+      }
+      root.clearTimeout(genArmed); genArmed = null;
+      b.textContent = 'Neu aus der Schnellschätzung anlegen';
+      generateRooms();
+      render();
+    });
     $('own-clear').addEventListener('click', clearOwn);
     function resetAll() {
       try { root.localStorage.removeItem(STORE); } catch (e) { /* nichts zu löschen */ }
       $('form').reset();
+      roomsState = [];
+      renderRoomList();
       defaults();
       $('copy-out').hidden = true;
       $('example-note').hidden = false;

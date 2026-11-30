@@ -72,4 +72,21 @@ for (const type of ['rmh', 'reh', 'dhh', 'efh', 'whg']) {
     assert.ok(w < prev, type + ' ' + Heat.YEARS[y].label); prev = w;
   }
 }
+// Dritte Ebene: Räume aus der Schnellschätzung ergeben dieselbe Gebäudeheizlast
+for (const o of [{ type: 'rmh' }, { type: 'efh', floors: 1, roof: 'attic', base: 'boden' }, { type: 'reh', floors: 3, roof: 'flat' },
+                 { type: 'whg', area: 75, flatPos: 'top', flatSides: 3, roof: 'attic' }, { type: 'whg', area: 75, flatPos: 'eg', flatSides: 2 }]) {
+  const q = calc(o);
+  const r = calc(Object.assign({}, o, { mode: 'rooms', rooms: Heat.roomsFromQuick(q) }));
+  near(r.hull.W, q.hull.W, q.hull.W * 0.005);
+  assert.ok(r.rooms.roomSum >= r.hull.W - 1, 'Summe der Räume >= Gebäudeheizlast');
+}
+// Ein Raum von Hand: 20 m² Wohnraum, 10 m² Außenwand mit 2 m² Fenster, U wie Baujahr 1969–78
+{
+  const r = calc({ mode: 'rooms', te: -12, nAir: 0.5, dUwb: 0, rooms: [{ name: 'Wohnen', kind: 'wohn', A: 20, h: 2.5, Awall: 10, Awin: 2 }] });
+  // Wand 8 × 1,0 × 32 + Fenster 2 × 2,8 × 32 + Lüftung 0,34 × 0,5 × 50 × 32
+  near(r.rooms.list[0].W, 8 * 1.0 * 32 + 2 * 2.8 * 32 + 0.34 * 0.5 * 50 * 32, 0.01);
+  // Als Bad mit 24 °C: höhere Temperaturdifferenz und 1,5-facher Luftwechsel
+  const b = calc({ mode: 'rooms', te: -12, nAir: 0.5, dUwb: 0, rooms: [{ name: 'Bad', kind: 'bad', A: 20, h: 2.5, Awall: 10, Awin: 2 }] });
+  near(b.rooms.list[0].W, 8 * 1.0 * 36 + 2 * 2.8 * 36 + 0.34 * 1.5 * 50 * 36, 0.01);
+}
 console.log('Alle Handproben bestanden.');

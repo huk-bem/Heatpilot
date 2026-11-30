@@ -1,0 +1,50 @@
+name: Verschlüsselte Seite veröffentlichen
+
+# Veröffentlicht nur dist/: eine Entsperrseite mit dem verschlüsselten Rechner.
+# Voraussetzungen (einmalig in den Repo-Einstellungen):
+#   - Secret HEATPILOT_TOKEN (Settings > Secrets and variables > Actions)
+#   - Pages-Quelle "GitHub Actions" (Settings > Pages > Build and deployment > Source)
+# Fehlt das Secret, bricht der Lauf ab und es wird nichts veröffentlicht.
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Node einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Rechenkern testen
+        run: node test/heizlast.test.js
+      - name: Seite verschlüsseln
+        env:
+          HEATPILOT_TOKEN: ${{ secrets.HEATPILOT_TOKEN }}
+        run: node tools/encrypt.mjs
+      - name: Pages einrichten
+        uses: actions/configure-pages@v5
+      - name: Paket hochladen
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "dist"
+      - name: Veröffentlichen
+        id: deployment
+        uses: actions/deploy-pages@v4
