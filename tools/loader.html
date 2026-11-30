@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Heatpilot</title>
+<meta name="theme-color" content="#0b5f5c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b5f5c'/%3E%3Cpath d='M7 17 16 8l9 9v8H7z' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M12 21h8' stroke='%23f08a55' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root { --bg: #eef1f0; --surface: #fbfcfb; --ink: #15211f; --muted: #55645f; --line: #cbd5d2; --accent: #0b5f5c; --accent-ink: #fff; --crit: #ab3324; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0e1514; --surface: #162120; --ink: #e4ebe9; --muted: #96a6a2; --line: #2c3a38; --accent: #5fc4bc; --accent-ink: #06201f; --crit: #f08a7c; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--ink);
+         font: 400 16px/1.5 "DIN Alternate", Bahnschrift, "Segoe UI", system-ui, sans-serif; }
+  main { width: 100%; max-width: 380px; display: grid; gap: 14px; }
+  .brand { font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-size: 14px; margin: 0; }
+  h1 { font-size: 26px; line-height: 1.15; margin: 0; }
+  p { margin: 0; color: var(--muted); }
+  form { display: grid; gap: 10px; }
+  label { font-size: 14px; font-weight: 600; }
+  .row { display: flex; gap: 6px; }
+  input { flex: 1; min-width: 0; height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; letter-spacing: .04em; }
+  button { height: 46px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; }
+  button.eye { background: transparent; color: var(--accent); border-color: var(--line); padding: 0 12px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .msg { min-height: 1.5em; font-size: 14px; }
+  .msg.err { color: var(--crit); }
+</style>
+</head>
+<body>
+<main>
+  <p class="brand">Heatpilot</p>
+  <h1>Zugang nur mit Token</h1>
+  <p>Diese Seite ist verschlüsselt. Mit dem Zugangs-Token öffnet sie sich und bleibt auf diesem Gerät entsperrt.</p>
+  <form id="f" autocomplete="off">
+    <label for="t">Zugangs-Token</label>
+    <div class="row">
+      <input id="t" type="password" autocapitalize="off" spellcheck="false" required>
+      <button type="button" class="eye" id="eye" aria-label="Token anzeigen">Zeigen</button>
+    </div>
+    <button type="submit" id="go">Öffnen</button>
+    <p class="msg" id="msg" role="status"></p>
+  </form>
+</main>
+<script type="application/json" id="payload">__PAYLOAD__</script>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'heatpilot.token';
+  var P = JSON.parse(document.getElementById('payload').textContent);
+  var msg = document.getElementById('msg');
+  function say(t, err) { msg.textContent = t; msg.className = 'msg' + (err ? ' err' : ''); }
+  function bytes(b64) { var s = atob(b64), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+
+  async function open(token) {
+    var enc = new TextEncoder();
+    var base = await crypto.subtle.importKey('raw', enc.encode(token), 'PBKDF2', false, ['deriveKey']);
+    var key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(P.salt), iterations: P.it },
+      base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    var plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(P.iv) }, key, bytes(P.data));
+    return new TextDecoder().decode(plain);
+  }
+
+  async function tryOpen(token, remember) {
+    say('Wird entschlüsselt …');
+    try {
+      var html = await open(token);
+      if (remember) { try { localStorage.setItem(KEY, token); } catch (e) { /* ohne Speicher nur für diesen Aufruf */ } }
+      window.HEATPILOT_PROTECTED = true;
+      document.open(); document.write(html); document.close();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  var url = new URL(location.href);
+  var fromUrl = (url.searchParams.get('zugang') || '').trim();
+  if (fromUrl) { url.searchParams.delete('zugang'); history.replaceState(null, '', url.pathname + url.search + url.hash); }
+  var stored = null;
+  try { stored = localStorage.getItem(KEY); } catch (e) { stored = null; }
+
+  (async function start() {
+    if (!window.crypto || !crypto.subtle) { say('Dieser Browser kann die Seite nicht entschlüsseln. Bitte einen aktuellen Browser verwenden.', true); return; }
+    if (fromUrl && await tryOpen(fromUrl, true)) return;
+    if (fromUrl) say('Der Token im Link stimmt nicht.', true);
+    if (stored && !fromUrl) {
+      if (await tryOpen(stored, true)) return;
+      try { localStorage.removeItem(KEY); } catch (e) { /* nichts zu löschen */ }
+      say('Das gespeicherte Token gilt nicht mehr. Bitte das neue Token eingeben.', true);
+    } else if (!fromUrl) { say(''); }
+  })();
+
+  document.getElementById('eye').addEventListener('click', function () {
+    var t = document.getElementById('t'), show = t.type === 'password';
+    t.type = show ? 'text' : 'password';
+    this.textContent = show ? 'Verbergen' : 'Zeigen';
+  });
+  document.getElementById('f').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var token = document.getElementById('t').value.trim();
+    if (!token) return;
+    document.getElementById('go').disabled = true;
+    if (!(await tryOpen(token, true))) say('Dieses Token stimmt nicht.', true);
+    document.getElementById('go').disabled = false;
+  });
+})();
+</script>
+</body>
+</html>

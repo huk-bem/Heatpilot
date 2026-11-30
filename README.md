@@ -7,19 +7,25 @@ Heizlast-Rechner für die Auslegung einer Wärmepumpe. Eine statische Webseite o
 - **Schnellschätzung** aus Haustyp, Wohnfläche, Baujahr, Dachgeschoss, Keller, nachträglicher Dämmung, Windlage und Postleitzahl
 - **Haustypen:** freistehendes Haus, Doppelhaushälfte, Reihenendhaus, Reihenmittelhaus, Wohnung
 - **Detailmodus** mit Abmessungen, Flächen und U-Werten je Bauteil, Wandaufbau (Material und Wandstärke), Luftwechsel, Wärmebrücken und Nachbartemperatur
+- **Raumweise** (dritte Ebene): Heizlast je Raum mit Raumart, Raumtemperatur, Flächen zu außen, Dach, Keller, Nachbarn und unbeheizten Räumen; Start mit den Geschossen aus der Schnellschätzung
 - **Gegenprobe** über den Jahresverbrauch der bisherigen Heizung (Gas, Öl, Flüssiggas, Pellets, Holz, Fernwärme, Strom, Wärmepumpe) mit Abzug des Warmwassers je nach bisheriger Bereitung
 - **Wärmepumpen-Auslegung** mit Warmwasser-Zuschlag, Sperrzeiten, Bivalenzpunkt und Kennlinie über der Außentemperatur
 - Helles und dunkles Farbschema, Bedienung auf Handy und Desktop
 - Eingaben bleiben im Browser (localStorage), es werden keine Daten übertragen
+- Zugang nur mit Token: Die veröffentlichte Seite ist verschlüsselt
 
-## Online stellen mit GitHub Pages
+## Zugangsschutz und Veröffentlichung
 
-1. Im Repository **Settings → Pages** öffnen.
-2. Unter **Build and deployment** die Quelle **Deploy from a branch** wählen.
-3. Branch **main** und Ordner **/ (root)** einstellen, speichern.
-4. Nach etwa einer Minute ist die Seite unter `https://huk-bem.github.io/Heatpilot/` erreichbar.
+Die veröffentlichte Seite ist mit AES-256-GCM verschlüsselt. Der Schlüssel wird mit PBKDF2-SHA-256 (310.000 Runden) aus einem Zugangs-Token abgeleitet. Ohne Token enthält die Seite nur eine Entsperrmaske und unlesbare Daten.
 
-Lokal genügt ein Doppelklick auf `index.html`.
+- Der Workflow `.github/workflows/deploy-pages.yml` testet den Rechenkern, verschlüsselt mit `tools/encrypt.mjs` und veröffentlicht nur `dist/`.
+- Das Token steht nie im Repository, sondern im GitHub-Secret `HEATPILOT_TOKEN` (Settings → Secrets and variables → Actions).
+- Pages-Quelle: Settings → Pages → Source **GitHub Actions**.
+- Zugangslink: `https://huk-bem.github.io/Heatpilot/?zugang=<TOKEN>`. Der Link entsperrt das Gerät dauerhaft; „Zugang auf diesem Gerät sperren“ unten auf der Seite hebt das wieder auf.
+- Token wechseln: Secret ändern und den Workflow neu starten (Actions → Verschlüsselte Seite veröffentlichen → Run workflow). Alte Token gelten danach nicht mehr, auch nicht auf entsperrten Geräten.
+- Das Repository ist privat, damit der Quelltext nicht offen liegt.
+
+Lokal (ohne Verschlüsselung) genügt `python3 -m http.server` im Repo und der Aufruf von `index.html`. Die verschlüsselte Fassung lokal: `HEATPILOT_TOKEN=... node tools/encrypt.mjs`, danach `dist/index.html`.
 
 ## Aufbau
 
@@ -29,6 +35,7 @@ Lokal genügt ein Doppelklick auf `index.html`.
 | `assets/heatpilot.css` | Gestaltung, Farben für hell und dunkel |
 | `assets/heatpilot.js` | Kennwerte, Rechenkern (`Heat.calc`) und Oberfläche |
 | `assets/fonts/` | Schrift Sofia Sans (SIL Open Font License, siehe `OFL.txt`) |
+| `tools/encrypt.mjs`, `tools/loader.html` | Verschlüsselung und Entsperrseite für die Veröffentlichung |
 | `test/heizlast.test.js` | Handproben für den Rechenkern, Aufruf mit `node test/heizlast.test.js` |
 
 Alle Kennwerte stehen am Anfang von `assets/heatpilot.js` (`YEARS`, `WIN`, `WALLMAT`, `FUEL`, `PLZ`, `C`) und lassen sich dort anpassen.

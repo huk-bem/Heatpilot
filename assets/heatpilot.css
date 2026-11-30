@@ -286,6 +286,16 @@ textarea { height: 180px; padding: 10px 12px; font-size: 13px; line-height: 1.45
 .method-body ul { display: grid; gap: 6px; padding-left: 18px; list-style: disc; }
 .foot { font-size: 13px; color: var(--muted); max-width: 46rem; }
 .tablewrap { overflow-x: auto; }
+.tablewrap tr.sum td { font-weight: 600; border-bottom: 0; }
+.rooms { display: grid; gap: 14px; }
+.room { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.room-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.room-head .room-name { flex: 1 1 160px; font-weight: 600; }
+.room-head select { flex: 1 1 190px; width: auto; }
+.room-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.room-res { font-weight: 600; color: var(--heat); font-variant-numeric: tabular-nums; }
+.rooms-mode .area-col { visibility: hidden; }
+.seg span { padding: 0 14px; }
 .tablewrap table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--ink); min-width: 30rem; }
 .tablewrap th, .tablewrap td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .tablewrap th:first-child, .tablewrap td:first-child { text-align: left; }

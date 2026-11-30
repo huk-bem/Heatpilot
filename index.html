@@ -26,6 +26,7 @@
         <div class="seg" role="radiogroup" aria-label="Genauigkeit der Eingabe">
           <label><input type="radio" name="mode" id="mode-quick" value="quick" checked><span>Schnell</span></label>
           <label><input type="radio" name="mode" id="mode-detail" value="detail"><span>Detailliert</span></label>
+          <label><input type="radio" name="mode" id="mode-rooms" value="rooms"><span>Raumweise</span></label>
         </div>
         <button type="button" class="btn ghost small" data-reset>Alles zurücksetzen</button>
         <p class="note" id="reset-done" role="status" hidden>Alle Eingaben gelöscht. Das Beispiel ist wieder geladen.</p>
@@ -55,7 +56,8 @@
 
         <div class="grid">
           <label class="field"><span class="label">Beheizte Wohnfläche</span>
-            <span class="inp"><input type="text" inputmode="decimal" id="area" value="125" autocomplete="off"><span class="unit">m²</span></span></label>
+            <span class="inp"><input type="text" inputmode="decimal" id="area" value="125" autocomplete="off"><span class="unit">m²</span></span>
+            <span class="sub" id="area-hint" hidden></span></label>
           <label class="field"><span class="label">Baujahr</span>
             <select id="year"></select></label>
           <label class="field"><span class="label">Personen im Haushalt</span>
@@ -156,7 +158,17 @@
         <p class="hint">Den genauen Wert nach DIN/TS 12831-1 für jede Postleitzahl zeigt die <a href="https://www.waermepumpe.de/werkzeuge/klimakarte/" target="_blank" rel="noopener">Klimakarte des Bundesverbands Wärmepumpe</a>. Er lässt sich oben eintragen.</p>
       </section>
 
-      <section class="block" data-detail hidden>
+      <section class="block" data-rooms hidden>
+        <h2>Räume</h2>
+        <p class="hint">Je Raum Fläche und die Bauteile, die an außen, an Dach, Keller, Nachbarn oder unbeheizte Räume grenzen. Wände zwischen beheizten Räumen bleiben weg. Die U-Werte kommen aus Baujahr, Dämmung und dem Abschnitt Bauteile. Zum Start sind die Geschosse aus der Schnellschätzung eingetragen, sie lassen sich in einzelne Räume aufteilen.</p>
+        <div class="rooms" id="rooms"></div>
+        <div class="actions">
+          <button type="button" class="btn" id="room-add">Raum hinzufügen</button>
+          <button type="button" class="btn ghost" id="room-gen">Neu aus der Schnellschätzung anlegen</button>
+        </div>
+      </section>
+
+      <section class="block" data-detail data-geo hidden>
         <h2>Abmessungen</h2>
         <p class="hint">Leere Felder rechnen mit dem grau angezeigten Schätzwert. Maße sind Außenmaße.</p>
         <div class="grid">
@@ -175,24 +187,24 @@
         <h2>Bauteile</h2>
         <p class="hint">Fläche und U-Wert je Bauteil. Ein eingetragener U-Wert gilt für das fertige Bauteil und ersetzt Baujahr und Dämmstärke.</p>
         <div class="btable">
-          <div class="brow headrow"><span>Bauteil</span><span>Fläche in m²</span><span>U-Wert in W/(m²K)</span></div>
+          <div class="brow headrow"><span>Bauteil</span><span class="area-col">Fläche in m²</span><span>U-Wert in W/(m²K)</span></div>
           <div class="brow" id="row-wall"><span class="label">Außenwand</span>
-            <input type="text" inputmode="decimal" id="A_wall" aria-label="Fläche Außenwand" autocomplete="off">
+            <input type="text" inputmode="decimal" class="area-col" id="A_wall" aria-label="Fläche Außenwand" autocomplete="off">
             <input type="text" inputmode="decimal" id="U_wall" aria-label="U-Wert Außenwand" autocomplete="off"></div>
           <div class="brow" id="row-win"><span class="label">Fenster</span>
-            <input type="text" inputmode="decimal" id="A_win" aria-label="Fläche Fenster" autocomplete="off">
+            <input type="text" inputmode="decimal" class="area-col" id="A_win" aria-label="Fläche Fenster" autocomplete="off">
             <input type="text" inputmode="decimal" id="U_win" aria-label="U-Wert Fenster" autocomplete="off"></div>
           <div class="brow" id="row-door"><span class="label">Haustür</span>
-            <input type="text" inputmode="decimal" id="A_door" aria-label="Fläche Haustür" autocomplete="off">
+            <input type="text" inputmode="decimal" class="area-col" id="A_door" aria-label="Fläche Haustür" autocomplete="off">
             <input type="text" inputmode="decimal" id="U_door" aria-label="U-Wert Haustür" autocomplete="off"></div>
           <div class="brow" id="row-roof"><span class="label" id="lab-roofU">Dach</span>
-            <input type="text" inputmode="decimal" id="A_roof" aria-label="Fläche Dach" autocomplete="off">
+            <input type="text" inputmode="decimal" class="area-col" id="A_roof" aria-label="Fläche Dach" autocomplete="off">
             <input type="text" inputmode="decimal" id="U_roof" aria-label="U-Wert Dach" autocomplete="off"></div>
           <div class="brow" id="row-floor"><span class="label" id="lab-floorU">Boden</span>
-            <input type="text" inputmode="decimal" id="A_floor" aria-label="Fläche Boden" autocomplete="off">
+            <input type="text" inputmode="decimal" class="area-col" id="A_floor" aria-label="Fläche Boden" autocomplete="off">
             <input type="text" inputmode="decimal" id="U_floor" aria-label="U-Wert Boden" autocomplete="off"></div>
           <div class="brow" id="row-party"><span class="label" id="lab-partyU">Wand zum Nachbarn</span>
-            <input type="text" inputmode="decimal" id="A_party" aria-label="Fläche zum Nachbarn" autocomplete="off">
+            <input type="text" inputmode="decimal" class="area-col" id="A_party" aria-label="Fläche zum Nachbarn" autocomplete="off">
             <input type="text" inputmode="decimal" id="U_party" aria-label="U-Wert zum Nachbarn" autocomplete="off"></div>
         </div>
 
@@ -317,6 +329,12 @@
       <div class="r-block">
         <h3>Wo die Wärme verloren geht</h3>
         <ul class="parts" id="parts"></ul>
+      </div>
+
+      <div class="r-block" data-rooms hidden>
+        <h3>Heizlast je Raum</h3>
+        <div class="tablewrap" id="room-table"></div>
+        <p class="hint" id="room-note"></p>
         <p class="hint" id="r-geo"></p>
       </div>
 
@@ -359,7 +377,7 @@
     </div>
   </details>
 
-  <p class="foot">Alle Eingaben bleiben auf diesem Gerät. Die Seite überträgt keine Daten und lädt nichts von fremden Servern.</p>
+  <p class="foot">Alle Eingaben bleiben auf diesem Gerät. Die Seite überträgt keine Daten und lädt nichts von fremden Servern. <button type="button" class="linkbtn" id="lock" hidden>Zugang auf diesem Gerät sperren</button></p>
 </div>
 
 <div class="bar" id="bar">
